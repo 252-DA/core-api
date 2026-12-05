@@ -19,6 +19,13 @@ interface VideoResultBase {
   render_id: string;
 }
 
+export interface SceneCheckpoint {
+  question: string;
+  options: string[];
+  correct_index: number;
+  explanation?: string;
+}
+
 export interface SceneTimelineItem {
   scene_index: number;
   title: string;
@@ -26,6 +33,7 @@ export interface SceneTimelineItem {
   end_ms: number;
   duration_ms: number;
   slide_page?: number;
+  checkpoint?: SceneCheckpoint;
 }
 
 export interface MicroContentVideoReady extends VideoResultBase {
@@ -138,6 +146,49 @@ function validateSceneTimeline(raw: unknown, problems: string[]) {
       (!isNonNegativeInt(e.slide_page, 10_000) || e.slide_page < 1)
     ) {
       problems.push(`scene_timeline[${idx}].slide_page must be >= 1`);
+    }
+    if (e.checkpoint !== undefined && e.checkpoint !== null) {
+      if (
+        typeof e.checkpoint !== 'object' ||
+        Array.isArray(e.checkpoint)
+      ) {
+        problems.push(`scene_timeline[${idx}].checkpoint must be an object`);
+      } else {
+        const cp = e.checkpoint as Record<string, unknown>;
+        if (typeof cp.question !== 'string' || !cp.question.trim()) {
+          problems.push(
+            `scene_timeline[${idx}].checkpoint.question must be a non-empty string`,
+          );
+        }
+        if (
+          !Array.isArray(cp.options) ||
+          cp.options.length < 2 ||
+          cp.options.length > 4 ||
+          cp.options.some((o) => typeof o !== 'string' || !o.trim())
+        ) {
+          problems.push(
+            `scene_timeline[${idx}].checkpoint.options must be 2..4 non-empty strings`,
+          );
+        } else if (
+          typeof cp.correct_index !== 'number' ||
+          !Number.isInteger(cp.correct_index) ||
+          cp.correct_index < 0 ||
+          cp.correct_index >= cp.options.length
+        ) {
+          problems.push(
+            `scene_timeline[${idx}].checkpoint.correct_index out of bounds`,
+          );
+        }
+        if (
+          cp.explanation !== undefined &&
+          cp.explanation !== null &&
+          typeof cp.explanation !== 'string'
+        ) {
+          problems.push(
+            `scene_timeline[${idx}].checkpoint.explanation must be a string`,
+          );
+        }
+      }
     }
   });
 }

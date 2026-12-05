@@ -962,13 +962,14 @@ model micro_content_questions {
 }
 
 model micro_content_progress {
-  micro_content_id String            @db.Uuid
-  user_id          String            @db.Uuid
-  max_position_ms  Int               @default(0)
-  watched_ms       Int               @default(0)
-  updated_at       DateTime?         @default(now()) @db.Timestamptz(6)
-  micro_contents   micro_contents    @relation(fields: [micro_content_id], references: [micro_content_id], onDelete: Cascade, onUpdate: NoAction)
-  user             lms_user_mappings @relation(fields: [user_id], references: [internal_user_id], onDelete: Cascade, onUpdate: NoAction)
+  micro_content_id     String            @db.Uuid
+  user_id              String            @db.Uuid
+  max_position_ms      Int               @default(0)
+  watched_ms           Int               @default(0)
+  checkpoint_responses Json?
+  updated_at           DateTime?         @default(now()) @db.Timestamptz(6)
+  micro_contents       micro_contents    @relation(fields: [micro_content_id], references: [micro_content_id], onDelete: Cascade, onUpdate: NoAction)
+  user                 lms_user_mappings @relation(fields: [user_id], references: [internal_user_id], onDelete: Cascade, onUpdate: NoAction)
 
   @@id([micro_content_id, user_id])
 }

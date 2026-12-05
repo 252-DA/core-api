@@ -176,6 +176,121 @@ export class MicroContentAttemptService {
       maxPositionMs: saved.max_position_ms,
       requiredWatchPercent: item.required_watch_percent,
       unlocked,
+      checkpointResponses: Array.isArray(saved.checkpoint_responses)
+        ? saved.checkpoint_responses
+        : [],
+    };
+  }
+
+  /**
+   * Lưu câu trả lời của người học tại điểm dừng dự đoán (In-Video Checkpoint).
+   * Giữ lại `first_selected_index` và `first_is_correct` cho lần đoán đầu tiên
+   * để giảng viên thống kê đúng mức độ khó của cảnh ngay cả khi người học chọn lại.
+   */
+  async recordCheckpointResponse(
+    claims: BffClaims,
+    input: {
+      microContentId: string;
+      sceneIndex: number;
+      selectedIndex: number;
+      isCorrect: boolean;
+    },
+  ) {
+    const item = await this.prisma.micro_contents.findFirst({
+      where: { micro_content_id: input.microContentId, deleted_at: null },
+    });
+    if (!item) {
+      throw new NotFoundException('Micro content not found');
+    }
+    await this.authz.assertCourseAccess(
+      claims,
+      item.course_id,
+      MC_PARTICIPANT_ROLES,
+    );
+
+    const sceneIndex = Math.max(0, Math.trunc(Number(input.sceneIndex) || 0));
+    const selectedIndex = Math.max(
+      0,
+      Math.trunc(Number(input.selectedIndex) || 0),
+    );
+    const isCorrect = Boolean(input.isCorrect);
+    const now = new Date();
+    const answeredAt = now.toISOString();
+
+    const existing = await this.prisma.micro_content_progress.findUnique({
+      where: {
+        micro_content_id_user_id: {
+          micro_content_id: input.microContentId,
+          user_id: claims.sub,
+        },
+      },
+    });
+
+    type StoredCheckpointRow = {
+      scene_index: number;
+      selected_index: number;
+      is_correct: boolean;
+      first_selected_index: number;
+      first_is_correct: boolean;
+      answered_at: string;
+    };
+
+    const currentRows: StoredCheckpointRow[] = Array.isArray(
+      existing?.checkpoint_responses,
+    )
+      ? (existing.checkpoint_responses as unknown[]).filter(
+          (r): r is StoredCheckpointRow =>
+            Boolean(r) &&
+            typeof r === 'object' &&
+            typeof (r as { scene_index?: unknown }).scene_index === 'number',
+        )
+      : [];
+
+    const prevEntry = currentRows.find((r) => r.scene_index === sceneIndex);
+    const nextEntry: StoredCheckpointRow = {
+      scene_index: sceneIndex,
+      selected_index: selectedIndex,
+      is_correct: isCorrect,
+      first_selected_index: prevEntry
+        ? prevEntry.first_selected_index
+        : selectedIndex,
+      first_is_correct: prevEntry ? prevEntry.first_is_correct : isCorrect,
+      answered_at: answeredAt,
+    };
+
+    const merged = [
+      ...currentRows.filter((r) => r.scene_index !== sceneIndex),
+      nextEntry,
+    ].sort((a, b) => a.scene_index - b.scene_index);
+
+    const saved = await this.prisma.micro_content_progress.upsert({
+      where: {
+        micro_content_id_user_id: {
+          micro_content_id: input.microContentId,
+          user_id: claims.sub,
+        },
+      },
+      create: {
+        micro_content_id: input.microContentId,
+        user_id: claims.sub,
+        max_position_ms: 0,
+        watched_ms: 0,
+        checkpoint_responses: merged as unknown as Prisma.InputJsonValue,
+        updated_at: now,
+      },
+      update: {
+        checkpoint_responses: merged as unknown as Prisma.InputJsonValue,
+        updated_at: now,
+      },
+    });
+
+    return {
+      saved: true,
+      sceneIndex,
+      isCorrect,
+      checkpointResponses: Array.isArray(saved.checkpoint_responses)
+        ? saved.checkpoint_responses
+        : merged,
     };
   }
 

@@ -21,6 +21,7 @@ import {
   CreateMicroContentDto,
   CreateMicroContentUploadDto,
   PublishMicroContentDto,
+  RecordMicroContentCheckpointDto,
   ReportMicroContentProgressDto,
   RequestMicroContentOutlineDto,
   RequestMicroContentQuizDto,
@@ -211,6 +212,20 @@ export class MicroContentController {
       microContentId,
       positionMs: body.positionMs,
       playedMs: body.playedMs,
+    });
+  }
+
+  @Post(':id/checkpoint')
+  async recordCheckpoint(
+    @CurrentBffClaims() claims: BffClaims,
+    @Param('id') microContentId: string,
+    @Body() body: RecordMicroContentCheckpointDto,
+  ) {
+    return this.microContentAttempt.recordCheckpointResponse(claims, {
+      microContentId,
+      sceneIndex: body.sceneIndex,
+      selectedIndex: body.selectedIndex,
+      isCorrect: body.isCorrect,
     });
   }
 

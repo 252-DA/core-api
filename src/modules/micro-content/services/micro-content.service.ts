@@ -45,6 +45,80 @@ function countFlaggedScenes(script: unknown): number {
   }).length;
 }
 
+type ValidSceneCheckpoint = {
+  question: string;
+  options: string[];
+  correct_index: number;
+  explanation?: string;
+};
+
+function sanitizeCheckpoint(raw: unknown): ValidSceneCheckpoint | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const question = typeof r.question === 'string' ? r.question.trim() : '';
+  const options = Array.isArray(r.options)
+    ? r.options
+        .map((o) => (typeof o === 'string' ? o.trim() : ''))
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  const correctIdx =
+    typeof r.correct_index === 'number' && Number.isInteger(r.correct_index)
+      ? r.correct_index
+      : -1;
+  if (
+    !question ||
+    options.length < 2 ||
+    correctIdx < 0 ||
+    correctIdx >= options.length
+  ) {
+    return undefined;
+  }
+  const explanation =
+    typeof r.explanation === 'string' && r.explanation.trim()
+      ? r.explanation.trim()
+      : undefined;
+  return {
+    question,
+    options,
+    correct_index: correctIdx,
+    ...(explanation ? { explanation } : {}),
+  };
+}
+
+function mergeCheckpointsIntoTimeline(
+  sceneTimeline: unknown[],
+  aiScript: unknown,
+): unknown[] {
+  const scriptScenes =
+    aiScript &&
+    typeof aiScript === 'object' &&
+    !Array.isArray(aiScript) &&
+    Array.isArray((aiScript as { scenes?: unknown }).scenes)
+      ? ((aiScript as { scenes: unknown[] }).scenes as unknown[])
+      : [];
+  return sceneTimeline.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return entry;
+    }
+    const obj = entry as Record<string, unknown>;
+    if (sanitizeCheckpoint(obj.checkpoint)) {
+      return obj;
+    }
+    const sceneIdx =
+      typeof obj.scene_index === 'number' ? obj.scene_index : -1;
+    const srcScene =
+      sceneIdx >= 0 && sceneIdx < scriptScenes.length
+        ? scriptScenes[sceneIdx]
+        : undefined;
+    const cp =
+      srcScene && typeof srcScene === 'object' && !Array.isArray(srcScene)
+        ? sanitizeCheckpoint((srcScene as Record<string, unknown>).checkpoint)
+        : undefined;
+    return cp ? { ...obj, checkpoint: cp } : obj;
+  });
+}
+
 @Injectable()
 export class MicroContentService {
   constructor(
@@ -251,9 +325,13 @@ export class MicroContentService {
       claims.roles?.some((r) => MC_CLAIM_STAFF_ROLES.includes(r));
 
     const hasSubtitles = Boolean(item.video_asset?.vtt_subtitles_key);
-    const sceneTimeline = Array.isArray(item.video_asset?.scene_timeline)
+    const rawTimeline = Array.isArray(item.video_asset?.scene_timeline)
       ? item.video_asset.scene_timeline
       : [];
+    const sceneTimeline = mergeCheckpointsIntoTimeline(
+      rawTimeline,
+      item.ai_script,
+    );
     const transcriptText = item.video_asset?.transcript_text ?? null;
     const yt = extractYoutubeDetails(
       item.video_object_key ?? item.video_asset?.object_key,
@@ -333,6 +411,50 @@ export class MicroContentService {
       scriptError = reqRow?.last_error ?? null;
     }
 
+    const checkpointStatsMap = new Map<
+      number,
+      { sceneIndex: number; totalResponses: number; correctCount: number }
+    >();
+    if (this.prisma.micro_content_progress?.findMany) {
+      const progressRows = await this.prisma.micro_content_progress.findMany({
+        where: { micro_content_id: item.micro_content_id },
+        select: { checkpoint_responses: true },
+      });
+      for (const row of progressRows) {
+        if (!Array.isArray(row.checkpoint_responses)) continue;
+        for (const ans of row.checkpoint_responses) {
+          if (!ans || typeof ans !== 'object' || Array.isArray(ans)) continue;
+          const a = ans as Record<string, unknown>;
+          const sIdx =
+            typeof a.scene_index === 'number' && Number.isInteger(a.scene_index)
+              ? a.scene_index
+              : -1;
+          if (sIdx < 0) continue;
+          const cur = checkpointStatsMap.get(sIdx) ?? {
+            sceneIndex: sIdx,
+            totalResponses: 0,
+            correctCount: 0,
+          };
+          cur.totalResponses += 1;
+          const isOk =
+            typeof a.first_is_correct === 'boolean'
+              ? a.first_is_correct
+              : Boolean(a.is_correct);
+          if (isOk) cur.correctCount += 1;
+          checkpointStatsMap.set(sIdx, cur);
+        }
+      }
+    }
+    const checkpointStats = Array.from(checkpointStatsMap.values())
+      .sort((a, b) => a.sceneIndex - b.sceneIndex)
+      .map((s) => ({
+        ...s,
+        correctRate:
+          s.totalResponses > 0
+            ? Math.round((s.correctCount / s.totalResponses) * 100)
+            : 0,
+      }));
+
     return {
       id: item.micro_content_id,
       courseId: item.course_id,
@@ -364,6 +486,7 @@ export class MicroContentService {
       flaggedSceneCount: countFlaggedScenes(item.ai_script),
       hasSubtitles,
       sceneTimeline,
+      checkpointStats,
       transcriptText,
       passingScore: item.passing_score,
       requiredWatchPercent: item.required_watch_percent,

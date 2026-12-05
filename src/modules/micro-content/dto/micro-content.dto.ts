@@ -184,6 +184,17 @@ export class ReportMicroContentProgressDto {
   playedMs?: number;
 }
 
+export class RecordMicroContentCheckpointDto {
+  @IsNumber()
+  sceneIndex!: number;
+
+  @IsNumber()
+  selectedIndex!: number;
+
+  @IsBoolean()
+  isCorrect!: boolean;
+}
+
 export class SubmitMicroContentDto {
   @IsArray()
   @Allow()

@@ -407,6 +407,58 @@ describe('micro-content-video-result: độ dài tính theo code point', () => {
       ),
     ).toThrow(/scene_timeline\[0\]\.end_ms/);
   });
+
+  it('accepts valid checkpoint inside scene_timeline and rejects out-of-range correct_index', () => {
+    const valid = parse(
+      ready({
+        scene_timeline: [
+          {
+            scene_index: 0,
+            title: 'Cảnh 1',
+            start_ms: 0,
+            end_ms: 4000,
+            duration_ms: 4000,
+            checkpoint: {
+              question: 'Bước tiếp theo phần tử nào được chọn?',
+              options: ['8', '23', '45'],
+              correct_index: 0,
+              explanation: '8 là giá trị nhỏ nhất.',
+            },
+          },
+        ],
+      }),
+    );
+    expect(valid.status).toBe('READY');
+    if (valid.status === 'READY') {
+      expect(valid.scene_timeline?.[0].checkpoint).toEqual({
+        question: 'Bước tiếp theo phần tử nào được chọn?',
+        options: ['8', '23', '45'],
+        correct_index: 0,
+        explanation: '8 là giá trị nhỏ nhất.',
+      });
+    }
+
+    expect(() =>
+      parse(
+        ready({
+          scene_timeline: [
+            {
+              scene_index: 0,
+              title: 'Cảnh 1',
+              start_ms: 0,
+              end_ms: 4000,
+              duration_ms: 4000,
+              checkpoint: {
+                question: 'Câu hỏi hợp lệ?',
+                options: ['A', 'B'],
+                correct_index: 5,
+              },
+            },
+          ],
+        }),
+      ),
+    ).toThrow(/correct_index/);
+  });
 });
 
 // Cùng bộ fixture packages-ai/tests/unit/test_contract_fixtures.py kiểm bằng JSON

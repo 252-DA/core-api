@@ -389,4 +389,108 @@ describe('MicroContentAttemptService', () => {
       });
     });
   });
+
+  describe('recordCheckpointResponse & checkpointResponses', () => {
+    it('returns stored checkpointResponses in reportProgress', async () => {
+      const { service, prisma } = setup();
+      prisma.micro_contents.findFirst.mockResolvedValue({
+        micro_content_id: microContentId,
+        course_id: courseId,
+        video_duration_ms: 100000,
+        required_watch_percent: 50,
+      });
+
+      const storedCheckpoints = [
+        {
+          scene_index: 1,
+          selected_index: 2,
+          is_correct: true,
+          first_selected_index: 2,
+          first_is_correct: true,
+          answered_at: '2026-12-05T10:00:00.000Z',
+        },
+      ];
+      prisma.micro_content_progress.findUnique.mockResolvedValue(null);
+      prisma.micro_content_progress.upsert.mockResolvedValue({
+        micro_content_id: microContentId,
+        user_id: learnerClaims.sub,
+        max_position_ms: 12000,
+        watched_ms: 12000,
+        checkpoint_responses: storedCheckpoints,
+      });
+
+      const res = await service.reportProgress(learnerClaims, {
+        microContentId,
+        positionMs: 12000,
+      });
+
+      expect(res.checkpointResponses).toEqual(storedCheckpoints);
+    });
+
+    it('records initial checkpoint and preserves first_selected_index/first_is_correct on retry', async () => {
+      const { service, prisma } = setup();
+      prisma.micro_contents.findFirst.mockResolvedValue({
+        micro_content_id: microContentId,
+        course_id: courseId,
+      });
+
+      // Lần đầu đoán sai (index 0, isCorrect=false)
+      prisma.micro_content_progress.findUnique.mockResolvedValueOnce(null);
+      prisma.micro_content_progress.upsert.mockImplementationOnce(
+        (args: { create: { checkpoint_responses: unknown[] } }) =>
+          Promise.resolve({
+            checkpoint_responses: args.create.checkpoint_responses,
+          }),
+      );
+
+      const first = await service.recordCheckpointResponse(learnerClaims, {
+        microContentId,
+        sceneIndex: 1,
+        selectedIndex: 0,
+        isCorrect: false,
+      });
+
+      expect(first.saved).toBe(true);
+      expect(first.checkpointResponses[0]).toEqual(
+        expect.objectContaining({
+          scene_index: 1,
+          selected_index: 0,
+          is_correct: false,
+          first_selected_index: 0,
+          first_is_correct: false,
+        }),
+      );
+
+      // Lần 2 chọn lại đáp án đúng (index 2, isCorrect=true): vẫn giữ first_* = (0, false)
+      prisma.micro_content_progress.findUnique.mockResolvedValueOnce({
+        micro_content_id: microContentId,
+        user_id: learnerClaims.sub,
+        checkpoint_responses: first.checkpointResponses,
+      });
+      prisma.micro_content_progress.upsert.mockImplementationOnce(
+        (args: { update: { checkpoint_responses: unknown[] } }) =>
+          Promise.resolve({
+            checkpoint_responses: args.update.checkpoint_responses,
+          }),
+      );
+
+      const second = await service.recordCheckpointResponse(learnerClaims, {
+        microContentId,
+        sceneIndex: 1,
+        selectedIndex: 2,
+        isCorrect: true,
+      });
+
+      expect(second.checkpointResponses).toHaveLength(1);
+      expect(second.checkpointResponses[0]).toEqual(
+        expect.objectContaining({
+          scene_index: 1,
+          selected_index: 2,
+          is_correct: true,
+          first_selected_index: 0,
+          first_is_correct: false,
+        }),
+      );
+    });
+  });
 });
