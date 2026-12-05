@@ -1051,6 +1051,13 @@ export class MicroContentService {
             statement_en: true,
           },
         },
+        video_asset: {
+          select: {
+            object_key: true,
+            ai_options: true,
+            transcript_text: true,
+          },
+        },
       },
     });
     if (!item) {
@@ -1058,9 +1065,20 @@ export class MicroContentService {
     }
     await this.authz.assertCourseAccess(claims, item.course_id, MC_STAFF_ROLES);
 
-    if (!item.source_document_id && !item.ai_script) {
+    const yt = extractYoutubeDetails(
+      item.video_object_key ?? item.video_asset?.object_key,
+      item.video_asset?.ai_options,
+    );
+    const transcriptText = item.video_asset?.transcript_text?.trim() || null;
+
+    if (
+      !item.source_document_id &&
+      !item.ai_script &&
+      !yt.youtubeVideoId &&
+      !transcriptText
+    ) {
       throw new BadRequestException(
-        'Cần gắn bộ slide nguồn hoặc có kịch bản trước khi sinh câu hỏi củng cố.',
+        'Cần gắn bộ slide nguồn, có kịch bản hoặc gắn video YouTube trước khi sinh câu hỏi củng cố.',
       );
     }
 
@@ -1106,6 +1124,12 @@ export class MicroContentService {
         ? { lo_statement_en: item.learning_outcome.statement_en }
         : {}),
       ...(item.ai_script ? { script: item.ai_script } : {}),
+      ...(yt.youtubeVideoId ? { youtube_video_id: yt.youtubeVideoId } : {}),
+      ...(yt.youtubeStartSec !== null
+        ? { youtube_start_sec: yt.youtubeStartSec }
+        : {}),
+      ...(yt.youtubeEndSec !== null ? { youtube_end_sec: yt.youtubeEndSec } : {}),
+      ...(transcriptText ? { youtube_transcript_text: transcriptText } : {}),
     };
 
     const actorId = isUuid(claims.sub) ? claims.sub : null;
